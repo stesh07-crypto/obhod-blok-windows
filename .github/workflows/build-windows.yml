@@ -55,7 +55,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL "https://raw.githubusercontent.com/stesh07-crypto/obhod-blok-ios/main/OBhoD/App/Assets.xcassets/AppIcon.appiconset/Icon-1024.png" -o upstream/assets/icons/icon.png
+          cp assets/icon-1024.png upstream/assets/icons/icon.png
           cp upstream/assets/icons/icon.png upstream/build/appicon.png
           python3 -m pip install --quiet pillow
           python3 - <<'PY'
