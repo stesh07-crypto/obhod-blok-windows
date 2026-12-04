@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { IconSettings2, IconX, IconHeartFilled, IconBug, IconAlertTriangle, IconChevronDown, IconHash } from '@tabler/icons-react';
+import { IconSettings2, IconX, IconHeartFilled, IconBug, IconAlertTriangle, IconChevronDown, IconHash, IconBrandVk } from '@tabler/icons-react';
 import { settingsStore } from '../lib/store';
 import type { AppSettings } from '../lib/types';
-import { SetAutoStart, GetAutoStart, GetVersion, GenerateReport, GetObfsAccepted, SetObfsAccepted, SetObfsMode } from '../../wailsjs/go/backend/App';
+import { SetAutoStart, GetAutoStart, GetVersion, GenerateReport, GetObfsAccepted, SetObfsAccepted, SetObfsMode, GetVKAccountStatus, VKLogin, VKLogout } from '../../wailsjs/go/backend/App';
 import { BrowserOpenURL } from '../../wailsjs/runtime/runtime';
 import { logStore } from '../lib/stores/logStore';
 import { toastStore } from '../lib/stores/toastStore';
@@ -23,6 +23,8 @@ export default function Settings({ onClose }: Props) {
   const [showObfsModal, setShowObfsModal] = useState(false);
   const [pendingObfsMode, setPendingObfsMode] = useState<'audio' | 'video'>('audio');
   const [copiedReport, setCopiedReport] = useState(false);
+  const [vkStatus, setVkStatus] = useState<{ loggedIn: boolean; mode: string }>({ loggedIn: false, mode: 'anonymous' });
+  const [vkBusy, setVkBusy] = useState(false);
 
   const update = useCallback(<K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
     setSettings(s => {
@@ -42,6 +44,7 @@ export default function Settings({ onClose }: Props) {
     }).catch(() => { toastStore.show('Не удалось загрузить настройки', 3000); });
     GetObfsAccepted().then(v => update('obfsAccepted', v)).catch(() => {});
     GetVersion().then(setVersion).catch(() => {});
+    GetVKAccountStatus().then(setVkStatus).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -81,6 +84,35 @@ export default function Settings({ onClose }: Props) {
       setShowObfsModal(false);
     } catch {
       toastStore.show('Не удалось сохранить настройки', 3000);
+    }
+  };
+
+  const handleVKLogin = async () => {
+    if (vkBusy) return;
+    setVkBusy(true);
+    try {
+      const status = await VKLogin();
+      setVkStatus(status);
+      if (status.loggedIn) toastStore.show('Аккаунт VK подключён', 3000);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (!msg.includes('отменён')) toastStore.show(msg, 5000);
+    } finally {
+      setVkBusy(false);
+    }
+  };
+
+  const handleVKLogout = async () => {
+    if (vkBusy) return;
+    setVkBusy(true);
+    try {
+      const status = await VKLogout();
+      setVkStatus(status);
+      toastStore.show('Вы вышли из аккаунта VK', 3000);
+    } catch (e) {
+      toastStore.show(e instanceof Error ? e.message : String(e), 4000);
+    } finally {
+      setVkBusy(false);
     }
   };
 
@@ -128,6 +160,33 @@ export default function Settings({ onClose }: Props) {
           <div className="st-row">
             <span>Авто-подключение</span>
             <button type="button" className={`st-toggle st-toggle--${settings.autoConnect ? 'on' : 'off'}`} onClick={() => update('autoConnect', !settings.autoConnect)} />
+          </div>
+
+          <div className="st-vk">
+            <div className="st-vk-head">
+              <span className="st-vk-icon"><IconBrandVk size={18} /></span>
+              <div className="st-vk-titles">
+                <div className="st-vk-title">Аккаунт VK</div>
+                <div className="st-vk-sub">
+                  {vkStatus.loggedIn
+                    ? 'Вы вошли в VK — TURN выдаётся для вашего аккаунта'
+                    : 'Войдите, чтобы подключаться через свой аккаунт VK'}
+                </div>
+              </div>
+              <span className={`st-vk-state${vkStatus.loggedIn ? ' st-vk-state--on' : ''}`}>
+                <span className="st-vk-dot" />
+                {vkStatus.loggedIn ? 'Вошли' : 'Анонимно'}
+              </span>
+            </div>
+            <button
+              type="button"
+              className={`st-vk-btn${vkStatus.loggedIn ? ' st-vk-btn--out' : ''}`}
+              onClick={vkStatus.loggedIn ? handleVKLogout : handleVKLogin}
+              disabled={vkBusy}
+            >
+              {vkBusy ? 'Подождите…' : vkStatus.loggedIn ? 'Выйти из аккаунта VK' : 'Войти через VK'}
+            </button>
+            <div className="st-vk-note">Без входа OBhoD работает в анонимном режиме. Войти можно в любой момент.</div>
           </div>
 
           <div className="st-row">

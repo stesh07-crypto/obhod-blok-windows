@@ -36,6 +36,7 @@ jobs:
           set -euo pipefail
           python3 scripts/apply_obhod.py upstream overlay
           python3 scripts/apply_full_settings.py upstream overlay
+          python3 scripts/apply_vk_account.py upstream overlay
           grep -q 'Title:     "OBhoD"' upstream/main_windows.go
           grep -q 'func (a \*App) ImportSubscription' upstream/backend/app.go
           grep -q 'FetchSubscription' upstream/backend/subscription.go
@@ -44,6 +45,11 @@ jobs:
           grep -q 'Транспорт TURN' upstream/frontend/src/modals/Settings.tsx
           grep -q 'Поддержать проект / Оплата Брони' upstream/frontend/src/modals/Settings.tsx
           grep -q 'configuredGlobalHashes' upstream/frontend/src/pages/Connect.tsx
+          grep -q 'VKAuthMode' upstream/backend/store.go
+          grep -q 'VKAuthMode' upstream/core/main.go
+          grep -q 'VKLogin' upstream/frontend/src/modals/Settings.tsx
+          grep -q 'connect-cta' upstream/frontend/src/pages/Connect.tsx
+          grep -q 'st-vk' upstream/frontend/src/modals/Settings.css
 
       - name: Apply current OBhoD icon
         shell: bash
