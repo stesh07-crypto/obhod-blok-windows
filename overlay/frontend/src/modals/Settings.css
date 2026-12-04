@@ -31,6 +31,7 @@
 .st-hash-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-dim, rgba(139,92,246,0.14)); }
 .st-hash-input:last-of-type { margin-bottom: 5px; }
 .st-hash-note { font-size: 11px; color: var(--text-3); line-height: 1.4; }
+.st-hash-note--warn { color: #FF9500; font-weight: 600; }
 .st-advanced-head { justify-content: space-between; margin-top: 12px; border-left-color: transparent; border-right-color: transparent; border-radius: 0; padding-left: 0; padding-right: 0; }
 .st-advanced-head:hover { border-color: var(--border); background: transparent; color: var(--accent); }
 .st-advanced-body { padding-top: 2px; }

@@ -133,11 +133,8 @@ type vkLoginState struct {
 	ready       bool
 	finished    bool
 
-	cookieManager  *edge.ICoreWebView2CookieManager
-	pending        bool
-	pendingHandler *getCookiesHandler
-	queryHost      string
-	cookies        map[string]string
+	cookieManager *edge.ICoreWebView2CookieManager
+	cookies       map[string]string
 }
 
 func (s *vkLoginState) setHWND(hwnd windows.Handle) {
@@ -332,98 +329,50 @@ func vkWindowProc(hwnd windows.Handle, msg uint32, wParam, lParam uintptr) uintp
 
 func (s *vkLoginState) checkCookies() {
 	s.mu.Lock()
-	skip := s.pending || !s.ready || s.chromium == nil || s.finished
+	skip := !s.ready || s.chromium == nil || s.finished
 	s.mu.Unlock()
 	if skip {
 		return
 	}
-	s.startQuery("https://vk.ru/")
+	s.readCookies("https://vk.ru/")
 }
 
-func (s *vkLoginState) ensureCookieManager() bool {
+// readCookies fetches cookies for host through the synchronous
+// ICoreWebView2CookieManager API. Runs entirely on the window thread, so the
+// COM objects stay referenced for the duration of the call — no handler, no
+// GC window between Invoke and window destruction.
+func (s *vkLoginState) readCookies(host string) {
 	s.mu.Lock()
 	manager := s.cookieManager
 	chromium := s.chromium
 	ready := s.ready
 	s.mu.Unlock()
-	if manager != nil {
-		return true
-	}
-	if chromium == nil || !ready {
-		return false
-	}
-	manager, err := chromium.GetCookieManager()
-	if err != nil {
-		log.Printf("[VK Login] cookie manager: %v", err)
-		return false
-	}
-	s.mu.Lock()
-	s.cookieManager = manager
-	s.mu.Unlock()
-	return true
-}
-
-func (s *vkLoginState) startQuery(host string) {
-	if !s.ensureCookieManager() {
+	if !ready || chromium == nil {
 		return
 	}
-	s.mu.Lock()
-	manager := s.cookieManager
-	skip := s.finished || s.pending
-	s.mu.Unlock()
-	if manager == nil || skip {
-		return
-	}
-
-	uri, err := windows.UTF16PtrFromString(host)
-	if err != nil {
-		return
-	}
-	handler := newGetCookiesHandler(s.onCookies)
-
-	s.mu.Lock()
-	if s.finished || s.pending {
-		s.mu.Unlock()
-		return
-	}
-	s.queryHost = host
-	s.pending = true
-	s.pendingHandler = handler
-	s.mu.Unlock()
-
-	cm := (*cookieManager)(unsafe.Pointer(manager))
-	hr, _, _ := cm.vtbl.GetCookies.Call(
-		uintptr(unsafe.Pointer(cm)),
-		uintptr(unsafe.Pointer(uri)),
-		uintptr(unsafe.Pointer(handler)),
-	)
-	if hr != 0 {
-		log.Printf("[VK Login] GetCookies(%s) failed: 0x%x", host, hr)
-		s.mu.Lock()
-		if s.pendingHandler == handler {
-			s.pending = false
-			s.pendingHandler = nil
+	if manager == nil {
+		m, err := chromium.GetCookieManager()
+		if err != nil {
+			log.Printf("[VK Login] cookie manager: %v", err)
+			return
 		}
+		s.mu.Lock()
+		s.cookieManager = m
+		manager = s.cookieManager
 		s.mu.Unlock()
 	}
-}
 
-func (s *vkLoginState) onCookies(errorCode uintptr, list *edge.ICoreWebView2CookieList) uintptr {
-	s.mu.Lock()
-	s.pending = false
-	s.pendingHandler = nil
-	s.mu.Unlock()
-
-	if list != nil {
-		defer list.Release()
+	list, err := manager.GetCookies(host)
+	if err != nil {
+		log.Printf("[VK Login] GetCookies(%s) failed: %v", host, err)
+		return
 	}
-	if errorCode != 0 || list == nil {
-		return 0
-	}
+	defer list.Release()
 
 	count, err := list.GetCount()
 	if err != nil {
-		return 0
+		log.Printf("[VK Login] GetCount(%s) failed: %v", host, err)
+		return
 	}
 
 	found := make(map[string]string, count)
@@ -444,24 +393,26 @@ func (s *vkLoginState) onCookies(errorCode uintptr, list *edge.ICoreWebView2Cook
 	for name, value := range found {
 		s.cookies[name] = value
 	}
+	finished := s.finished
 	raw := cookieHeader(s.cookies)
-	host := s.queryHost
 	s.mu.Unlock()
+	if finished {
+		return
+	}
 
 	if hasRemixsid(raw) {
 		s.finish(raw, nil)
 		if hwnd := s.getHWND(); hwnd != 0 {
 			procPostMessageW.Call(uintptr(hwnd), wmClose, 0, 0)
 		}
-		return 0
+		return
 	}
 
 	// Session cookies can live on either vk.ru or vk.com depending on where
 	// the user completed the login flow.
 	if host == "https://vk.ru/" {
-		s.startQuery("https://vk.com/")
+		s.readCookies("https://vk.com/")
 	}
-	return 0
 }
 
 func cookieHeader(cookies map[string]string) string {
@@ -485,70 +436,3 @@ func cookieHeader(cookies map[string]string) string {
 	return b.String()
 }
 
-// ─── COM: ICoreWebView2CookieManager.GetCookies ────────────────────────────
-// go-webview2 v1.0.22 wraps the async GetCookies as a synchronous out-param,
-// which is wrong. We call the vtable ourselves with a proper CompletedHandler.
-
-type comVtbl struct {
-	QueryInterface edge.ComProc
-	AddRef         edge.ComProc
-	Release        edge.ComProc
-}
-
-type cookieManagerVtbl struct {
-	comVtbl
-	CreateCookie                   edge.ComProc
-	CopyCookie                     edge.ComProc
-	GetCookies                     edge.ComProc
-	AddOrUpdateCookie              edge.ComProc
-	DeleteCookie                   edge.ComProc
-	DeleteCookies                  edge.ComProc
-	DeleteCookiesWithDomainAndPath edge.ComProc
-	DeleteAllCookies               edge.ComProc
-}
-
-type cookieManager struct {
-	vtbl *cookieManagerVtbl
-}
-
-type getCookiesHandlerVtbl struct {
-	comVtbl
-	Invoke edge.ComProc
-}
-
-type getCookiesHandler struct {
-	vtbl *getCookiesHandlerVtbl
-	fn   func(errorCode uintptr, list *edge.ICoreWebView2CookieList) uintptr
-}
-
-func getCookiesQueryInterface(_ *getCookiesHandler, _, _ uintptr) uintptr {
-	return 0x80004002 // E_NOINTERFACE
-}
-
-func getCookiesAddRef(_ *getCookiesHandler) uintptr {
-	return 1
-}
-
-func getCookiesRelease(_ *getCookiesHandler) uintptr {
-	return 1
-}
-
-func getCookiesInvoke(this *getCookiesHandler, errorCode uintptr, list *edge.ICoreWebView2CookieList) uintptr {
-	if this != nil && this.fn != nil {
-		return this.fn(errorCode, list)
-	}
-	return 0
-}
-
-var getCookiesHandlerVtable = getCookiesHandlerVtbl{
-	comVtbl: comVtbl{
-		QueryInterface: edge.NewComProc(getCookiesQueryInterface),
-		AddRef:         edge.NewComProc(getCookiesAddRef),
-		Release:        edge.NewComProc(getCookiesRelease),
-	},
-	Invoke: edge.NewComProc(getCookiesInvoke),
-}
-
-func newGetCookiesHandler(fn func(errorCode uintptr, list *edge.ICoreWebView2CookieList) uintptr) *getCookiesHandler {
-	return &getCookiesHandler{vtbl: &getCookiesHandlerVtable, fn: fn}
-}

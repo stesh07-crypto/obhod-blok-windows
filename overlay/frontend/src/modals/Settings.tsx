@@ -17,7 +17,7 @@ const EMPTY_HASHES: [string, string, string, string] = ['', '', '', ''];
 export default function Settings({ onClose }: Props) {
   const [settings, setSettings] = useState<AppSettings>(() => settingsStore.get());
   const [version, setVersion] = useState('...');
-  const [hashesOpen, setHashesOpen] = useState(false);
+  const [hashesOpen, setHashesOpen] = useState(true);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [showObfsModal, setShowObfsModal] = useState(false);
@@ -170,7 +170,7 @@ export default function Settings({ onClose }: Props) {
                 <div className="st-vk-sub">
                   {vkStatus.loggedIn
                     ? 'Вы вошли в VK — TURN выдаётся для вашего аккаунта'
-                    : 'Войдите, чтобы подключаться через свой аккаунт VK'}
+                    : 'По умолчанию OBhoD работает через аккаунт VK — войдите, чтобы подключиться'}
                 </div>
               </div>
               <span className={`st-vk-state${vkStatus.loggedIn ? ' st-vk-state--on' : ''}`}>
@@ -186,12 +186,16 @@ export default function Settings({ onClose }: Props) {
             >
               {vkBusy ? 'Подождите…' : vkStatus.loggedIn ? 'Выйти из аккаунта VK' : 'Войти через VK'}
             </button>
-            <div className="st-vk-note">Без входа OBhoD работает в анонимном режиме. Войти можно в любой момент.</div>
+            <div className="st-vk-note">По умолчанию OBhoD работает через аккаунт VK. Без входа доступен анонимный режим.</div>
           </div>
 
           <div className="st-row">
             <span>Глобальные хэши</span>
-            <button type="button" className={`st-toggle st-toggle--${settings.useGlobalHashes ? 'on' : 'off'}`} onClick={() => update('useGlobalHashes', !settings.useGlobalHashes)} />
+            <button type="button" className={`st-toggle st-toggle--${settings.useGlobalHashes ? 'on' : 'off'}`} onClick={() => {
+              const next = !settings.useGlobalHashes;
+              update('useGlobalHashes', next);
+              if (next) setHashesOpen(true);
+            }} />
           </div>
 
           <button type="button" className="st-hash-box" onClick={() => setHashesOpen(v => !v)}>
@@ -212,7 +216,9 @@ export default function Settings({ onClose }: Props) {
                   spellCheck={false}
                 />
               ))}
-              <div className="st-hash-note">При включённых «Глобальных хэшах» эти значения используются вместо хэшей выбранного профиля.</div>
+              {hashCount === 0
+                ? <div className="st-hash-note st-hash-note--warn">Введите хотя бы один хеш — сейчас 0 из 4, VK-звонки будут использовать хеши выбранного профиля.</div>
+                : <div className="st-hash-note">При включённых «Глобальных хэшах» эти значения используются вместо хэшей выбранного профиля.</div>}
             </div>
           )}
 

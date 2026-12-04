@@ -211,9 +211,27 @@ replace_once(
 )
 
 # 5. Persist the account mode and the VK cookie file.
-replace_once(
-    "backend/store.go",
-    """func (s *Store) LoadSettings() AppSettings {
+# Account mode is the default; an explicit "anonymous" in config.json is respected.
+_store_new = """func (s *Store) LoadSettings() AppSettings {
+\tdefaults := AppSettings{AutoStart: true, ObfsMode: "audio", ObfsAccepted: false, VKAuthMode: "account"}
+\tdata, err := os.ReadFile(filepath.Join(s.baseDir, "config.json"))
+\tif err != nil {
+\t\treturn defaults
+\t}
+\tvar settings AppSettings
+\tif err := json.Unmarshal(data, &settings); err != nil {
+\t\treturn defaults
+\t}
+\tif !settings.ObfsAccepted {
+\t\tsettings.ObfsMode = "audio"
+\t}
+\tif settings.VKAuthMode != "anonymous" {
+\t\tsettings.VKAuthMode = "account"
+\t}
+\treturn settings
+}
+"""
+_store_old_upstream = """func (s *Store) LoadSettings() AppSettings {
 \tdefaults := AppSettings{AutoStart: true, ObfsMode: "audio", ObfsAccepted: false}
 \tdata, err := os.ReadFile(filepath.Join(s.baseDir, "config.json"))
 \tif err != nil {
@@ -228,8 +246,8 @@ replace_once(
 \t}
 \treturn settings
 }
-""",
-    """func (s *Store) LoadSettings() AppSettings {
+"""
+_store_old_patched = """func (s *Store) LoadSettings() AppSettings {
 \tdefaults := AppSettings{AutoStart: true, ObfsMode: "audio", ObfsAccepted: false, VKAuthMode: "anonymous"}
 \tdata, err := os.ReadFile(filepath.Join(s.baseDir, "config.json"))
 \tif err != nil {
@@ -247,8 +265,11 @@ replace_once(
 \t}
 \treturn settings
 }
-""",
-)
+"""
+try:
+    replace_once("backend/store.go", _store_old_upstream, _store_new)
+except RuntimeError:
+    replace_once("backend/store.go", _store_old_patched, _store_new)
 
 replace_once(
     "backend/store.go",
