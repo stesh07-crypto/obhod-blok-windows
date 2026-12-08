@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -133,8 +136,10 @@ type vkLoginState struct {
 	ready       bool
 	finished    bool
 
-	cookieManager *edge.ICoreWebView2CookieManager
-	cookies       map[string]string
+	cookieManager  *edge.ICoreWebView2CookieManager
+	cookieHandler  *vkGetCookiesHandler
+	cookieInFlight bool
+	cookies        map[string]string
 }
 
 func (s *vkLoginState) setHWND(hwnd windows.Handle) {
@@ -156,6 +161,127 @@ func (s *vkLoginState) finish(cookies string, err error) {
 		s.mu.Unlock()
 		s.resultCh <- vkLoginResult{cookies: cookies, err: err}
 	})
+}
+
+func (s *vkLoginState) logPanic(where string, r any) {
+	path := filepath.Join(filepath.Dir(s.cookiesPath), "vk_login_error.log")
+	data := []byte(fmt.Sprintf("%s PANIC in %s: %v\n%s\n",
+		time.Now().Format("2006-01-02 15:04:05"), where, r, debug.Stack()))
+	_ = os.WriteFile(path, data, 0644)
+	log.Printf("[VK Login] panic in %s: %v", where, r)
+}
+
+// ICoreWebView2GetCookiesCompletedHandler.
+//
+// go-webview2 v1.0.22 declares ICoreWebView2CookieManager.GetCookies as a
+// synchronous method with an out-list parameter. In the real WebView2 API it
+// is asynchronous and takes a completion handler as its third argument, so
+// the wrapper hands an invalid COM pointer to WebView2 and the process dies
+// with an access violation at the first timer tick. We call the real method
+// ourselves with a proper handler below.
+type vkGetCookiesHandlerVtbl struct {
+	queryInterface edge.ComProc
+	addRef         edge.ComProc
+	release        edge.ComProc
+	invoke         edge.ComProc
+}
+
+type vkGetCookiesHandler struct {
+	vtbl  *vkGetCookiesHandlerVtbl
+	refs  int32
+	state *vkLoginState
+	host  string
+}
+
+func vkGetCookiesQueryInterface(this, riid, obj uintptr) uintptr {
+	if obj != 0 {
+		*(*uintptr)(unsafe.Pointer(obj)) = this
+	}
+	h := (*vkGetCookiesHandler)(unsafe.Pointer(this))
+	atomic.AddInt32(&h.refs, 1)
+	return 0 // S_OK
+}
+
+func vkGetCookiesAddRef(this uintptr) uintptr {
+	h := (*vkGetCookiesHandler)(unsafe.Pointer(this))
+	return uintptr(atomic.AddInt32(&h.refs, 1))
+}
+
+func vkGetCookiesRelease(this uintptr) uintptr {
+	h := (*vkGetCookiesHandler)(unsafe.Pointer(this))
+	return uintptr(atomic.AddInt32(&h.refs, -1))
+}
+
+// Invoke matches ICoreWebView2GetCookiesCompletedHandler::Invoke:
+// (errorCode, cookieList). Unlike most WebView2 handlers it has no sender.
+func vkGetCookiesInvoke(this, errorCode, list uintptr) (ret uintptr) {
+	defer func() {
+		if r := recover(); r != nil {
+			h := (*vkGetCookiesHandler)(unsafe.Pointer(this))
+			h.state.logPanic("GetCookies.Invoke", r)
+			h.state.mu.Lock()
+			h.state.cookieInFlight = false
+			h.state.mu.Unlock()
+			ret = 0x80004005 // E_FAIL
+		}
+	}()
+	h := (*vkGetCookiesHandler)(unsafe.Pointer(this))
+	h.state.completeCookies(h.host, errorCode, list)
+	return 0
+}
+
+var vkGetCookiesHandlerVtblData *vkGetCookiesHandlerVtbl
+
+func init() {
+	// Assigned in init to avoid a Go initialization cycle between this
+	// vtable and requestCookies (reachable through the Invoke callback).
+	vkGetCookiesHandlerVtblData = &vkGetCookiesHandlerVtbl{
+		queryInterface: edge.NewComProc(vkGetCookiesQueryInterface),
+		addRef:         edge.NewComProc(vkGetCookiesAddRef),
+		release:        edge.NewComProc(vkGetCookiesRelease),
+		invoke:         edge.NewComProc(vkGetCookiesInvoke),
+	}
+}
+
+// vkCookieManagerVtbl mirrors the real ICoreWebView2CookieManager vtable
+// order (IUnknown, then the nine cookie methods).
+type vkCookieManagerVtbl struct {
+	queryInterface                 edge.ComProc
+	addRef                         edge.ComProc
+	release                        edge.ComProc
+	createCookie                   edge.ComProc
+	copyCookie                     edge.ComProc
+	getCookies                     edge.ComProc
+	addOrUpdateCookie              edge.ComProc
+	deleteCookie                   edge.ComProc
+	deleteCookies                  edge.ComProc
+	deleteCookiesWithDomainAndPath edge.ComProc
+	deleteAllCookies               edge.ComProc
+}
+
+// getCookiesAsync calls the real (asynchronous) GetCookies method. The
+// handler must stay referenced by the caller until Invoke runs.
+func getCookiesAsync(manager *edge.ICoreWebView2CookieManager, uri string, handler unsafe.Pointer) error {
+	if manager == nil {
+		return errors.New("nil cookie manager")
+	}
+	uriPtr, err := windows.UTF16PtrFromString(uri)
+	if err != nil {
+		return err
+	}
+	// The COM interface pointer points at a struct whose first word is the
+	// vtable pointer; the Go wrapper has the same single-field layout.
+	vtblPtr := *(*uintptr)(unsafe.Pointer(manager))
+	vtbl := (*vkCookieManagerVtbl)(unsafe.Pointer(vtblPtr))
+	hr, _, _ := vtbl.getCookies.Call(
+		uintptr(unsafe.Pointer(manager)),
+		uintptr(unsafe.Pointer(uriPtr)),
+		uintptr(handler),
+	)
+	if int32(hr) < 0 {
+		return syscall.Errno(hr)
+	}
+	return nil
 }
 
 var errVKLoginCancelled = errors.New("вход в VK отменён")
@@ -196,6 +322,12 @@ func runVKLoginWindow(cookiesPath string) (string, error) {
 func vkLoginLoop(state *vkLoginState) {
 	procCoInitializeEx.Call(0, 2) // COINIT_APARTMENTTHREADED
 	defer procCoUninitialize.Call()
+	defer func() {
+		if r := recover(); r != nil {
+			state.logPanic("vkLoginLoop", r)
+			state.finish("", fmt.Errorf("окно входа в VK аварийно завершилось: %v", r))
+		}
+	}()
 
 	hInstance, _, _ := procGetModuleHandleW.Call(0)
 	className, err := windows.UTF16PtrFromString(vkLoginWindowClass)
@@ -250,6 +382,19 @@ func vkLoginLoop(state *vkLoginState) {
 
 	chromium := edge.NewChromium()
 	chromium.DataPath = filepath.Join(filepath.Dir(state.cookiesPath), "vk-webview")
+
+	// go-webview2's default error handler calls os.Exit(1) on the first COM
+	// error, silently killing the whole process. Log the real error to a file
+	// first (stdout is invisible in a GUI app).
+	errorLogPath := filepath.Join(filepath.Dir(state.cookiesPath), "vk_login_error.log")
+	chromium.SetErrorCallback(func(err error) {
+		now := time.Now().Format("2006-01-02 15:04:05")
+		data := []byte(fmt.Sprintf("%s VK WEBVIEW ERROR: %v\n%s\n", now, err, debug.Stack()))
+		if werr := os.WriteFile(errorLogPath, data, 0644); werr != nil {
+			fmt.Fprintln(os.Stderr, "vk error log:", werr)
+		}
+		log.Printf("[VK Login] webview error: %v", err)
+	})
 	state.mu.Lock()
 	state.chromium = chromium
 	state.mu.Unlock()
@@ -278,7 +423,22 @@ func vkLoginLoop(state *vkLoginState) {
 	state.finish("", errVKLoginCancelled)
 }
 
-func vkWindowProc(hwnd windows.Handle, msg uint32, wParam, lParam uintptr) uintptr {
+func vkWindowProc(hwnd windows.Handle, msg uint32, wParam, lParam uintptr) (ret uintptr) {
+	defer func() {
+		if r := recover(); r != nil {
+			if value, ok := vkWindows.Load(hwnd); ok {
+				if state, ok := value.(*vkLoginState); ok {
+					state.logPanic("vkWindowProc", r)
+					state.mu.Lock()
+					state.cookieInFlight = false
+					state.mu.Unlock()
+				}
+			} else {
+				log.Printf("[VK Login] panic in window proc: %v", r)
+			}
+			ret = 0
+		}
+	}()
 	switch msg {
 	case wmNCCreate:
 		cs := (*createstruct)(unsafe.Pointer(lParam))
@@ -329,27 +489,27 @@ func vkWindowProc(hwnd windows.Handle, msg uint32, wParam, lParam uintptr) uintp
 
 func (s *vkLoginState) checkCookies() {
 	s.mu.Lock()
-	skip := !s.ready || s.chromium == nil || s.finished
+	skip := !s.ready || s.chromium == nil || s.finished || s.cookieInFlight
 	s.mu.Unlock()
 	if skip {
 		return
 	}
-	s.readCookies("https://vk.ru/")
+	s.requestCookies("https://vk.ru/")
 }
 
-// readCookies fetches cookies for host through the synchronous
-// ICoreWebView2CookieManager API. Runs entirely on the window thread, so the
-// COM objects stay referenced for the duration of the call — no handler, no
-// GC window between Invoke and window destruction.
-func (s *vkLoginState) readCookies(host string) {
+// requestCookies starts an asynchronous ICoreWebView2CookieManager.GetCookies
+// call. The result arrives in vkGetCookiesInvoke on the window thread.
+func (s *vkLoginState) requestCookies(host string) {
 	s.mu.Lock()
-	manager := s.cookieManager
-	chromium := s.chromium
-	ready := s.ready
-	s.mu.Unlock()
-	if !ready || chromium == nil {
+	if !s.ready || s.chromium == nil || s.finished || s.cookieInFlight {
+		s.mu.Unlock()
 		return
 	}
+	chromium := s.chromium
+	manager := s.cookieManager
+	handler := s.cookieHandler
+	s.mu.Unlock()
+
 	if manager == nil {
 		m, err := chromium.GetCookieManager()
 		if err != nil {
@@ -358,15 +518,52 @@ func (s *vkLoginState) readCookies(host string) {
 		}
 		s.mu.Lock()
 		s.cookieManager = m
-		manager = s.cookieManager
+		manager = m
 		s.mu.Unlock()
 	}
+	if handler == nil {
+		handler = &vkGetCookiesHandler{
+			vtbl:  vkGetCookiesHandlerVtblData,
+			refs:  1,
+			state: s,
+		}
+		s.mu.Lock()
+		s.cookieHandler = handler
+		s.mu.Unlock()
+	}
+	handler.host = host
 
-	list, err := manager.GetCookies(host)
-	if err != nil {
+	s.mu.Lock()
+	s.cookieInFlight = true
+	s.mu.Unlock()
+
+	if err := getCookiesAsync(manager, host, unsafe.Pointer(handler)); err != nil {
+		s.mu.Lock()
+		s.cookieInFlight = false
+		s.mu.Unlock()
 		log.Printf("[VK Login] GetCookies(%s) failed: %v", host, err)
+	}
+}
+
+// completeCookies is called from the WebView2 completion handler. The list
+// reference is owned by the handler, so it is released here.
+func (s *vkLoginState) completeCookies(host string, errorCode, listPtr uintptr) {
+	s.mu.Lock()
+	s.cookieInFlight = false
+	finished := s.finished
+	s.mu.Unlock()
+	if finished {
 		return
 	}
+	if int32(errorCode) < 0 {
+		log.Printf("[VK Login] GetCookies(%s) completed with HRESULT 0x%08x", host, uint32(errorCode))
+		return
+	}
+	if listPtr == 0 {
+		log.Printf("[VK Login] GetCookies(%s): empty result", host)
+		return
+	}
+	list := (*edge.ICoreWebView2CookieList)(unsafe.Pointer(listPtr))
 	defer list.Release()
 
 	count, err := list.GetCount()
@@ -393,12 +590,8 @@ func (s *vkLoginState) readCookies(host string) {
 	for name, value := range found {
 		s.cookies[name] = value
 	}
-	finished := s.finished
 	raw := cookieHeader(s.cookies)
 	s.mu.Unlock()
-	if finished {
-		return
-	}
 
 	if hasRemixsid(raw) {
 		s.finish(raw, nil)
@@ -411,7 +604,7 @@ func (s *vkLoginState) readCookies(host string) {
 	// Session cookies can live on either vk.ru or vk.com depending on where
 	// the user completed the login flow.
 	if host == "https://vk.ru/" {
-		s.readCookies("https://vk.com/")
+		s.requestCookies("https://vk.com/")
 	}
 }
 
@@ -435,4 +628,3 @@ func cookieHeader(cookies map[string]string) string {
 	}
 	return b.String()
 }
-

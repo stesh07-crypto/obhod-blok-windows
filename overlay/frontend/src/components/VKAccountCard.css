@@ -1,0 +1,116 @@
+.vk-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  max-width: 360px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-2);
+  text-align: left;
+}
+
+.vk-card--on {
+  border-color: rgba(34, 197, 94, 0.35);
+  background: linear-gradient(180deg, rgba(34, 197, 94, 0.08), var(--bg-2));
+}
+
+.vk-card-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: rgba(0, 119, 255, 0.14);
+  color: #0077ff;
+}
+
+.vk-card-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.vk-card-title {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.vk-card-sub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-3);
+}
+
+.vk-card-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.vk-card-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #22c55e;
+}
+
+.vk-card-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.7);
+}
+
+.vk-card-btn {
+  flex: 0 0 auto;
+  padding: 9px 16px;
+  border: none;
+  border-radius: 10px;
+  background: #0077ff;
+  color: #fff;
+  font-family: 'Geist', sans-serif;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background 0.15s, transform 0.15s;
+}
+
+.vk-card-btn:hover:not(:disabled) {
+  background: #0069e0;
+  transform: translateY(-1px);
+}
+
+.vk-card-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.vk-card-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-3);
+  font-family: 'Geist', sans-serif;
+  font-size: 11.5px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.vk-card-link:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.vk-card-link:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}

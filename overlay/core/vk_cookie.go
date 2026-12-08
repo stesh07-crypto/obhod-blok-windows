@@ -9,6 +9,7 @@ import (
 	"log"
 	neturl "net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -659,8 +660,71 @@ func fetchVKCredsByCookies(ctx context.Context, link string, streamID int) (stri
 		return "", "", nil, fmt.Errorf("okcdn join: turn_server.urls empty")
 	}
 
+	// The signed-in account joins the call as a real participant just to mint
+	// TURN credentials. Leave immediately: otherwise the account stays listed
+	// in the call (and VK creates the "Звонок" chat for it). The relay keeps
+	// accepting the credentials after the hang-up, so the tunnel is unaffected.
+	go hangupVKCall(client, apiBaseURL, appKey, sessionKey, joinResp, streamID)
+
 	log.Printf("[STREAM %d] [VK Cookie] TURN получены напрямую для %s… (urls=%d)", streamID, shortHashLog(joinLink), len(addrs))
 	return user, pass, addrs, nil
+}
+
+// hangupVKCall takes the account out of the call as soon as the TURN
+// credentials are minted. Best-effort: the mint result does not depend on it.
+func hangupVKCall(
+	client tlsclient.HttpClient,
+	apiBaseURL, appKey, sessionKey string,
+	joinResp map[string]interface{},
+	streamID int,
+) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[STREAM %d] [VK Cookie] hangup panic: %v", streamID, r)
+		}
+	}()
+
+	conversationID := vkCookieConversationID(joinResp)
+	if conversationID == "" {
+		log.Printf("[STREAM %d] [VK Cookie] join response has no conversation id, hangup skipped", streamID)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	resp, err := vkCookiePostForm(ctx, client, apiBaseURL, neturl.Values{
+		"method":          {"vchat.hangupConversation"},
+		"application_key": {appKey},
+		"format":          {"JSON"},
+		"conversationId":  {conversationID},
+		"session_key":     {sessionKey},
+		"reason":          {"HUNGUP"},
+	}, "", false)
+	if err != nil {
+		log.Printf("[STREAM %d] [VK Cookie] hangup %s failed: %v", streamID, conversationID, err)
+		return
+	}
+	if apiErr := classifyCookieOKJoinError(resp); apiErr != nil {
+		log.Printf("[STREAM %d] [VK Cookie] hangup %s rejected: %v", streamID, conversationID, apiErr)
+		return
+	}
+	log.Printf("[STREAM %d] [VK Cookie] вышли из звонка %s, TURN остаётся рабочим", streamID, conversationID)
+}
+
+// vkCookieConversationID reads the call/conversation id from the join
+// response; OK API returns it as a string or a JSON number depending on the
+// endpoint version.
+func vkCookieConversationID(resp map[string]interface{}) string {
+	switch v := resp["id"].(type) {
+	case string:
+		return strings.TrimSpace(v)
+	case float64:
+		return strconv.FormatInt(int64(v), 10)
+	case json.Number:
+		return v.String()
+	default:
+		return ""
+	}
 }
 
 func shortHashLog(hash string) string {

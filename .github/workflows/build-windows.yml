@@ -47,9 +47,12 @@ jobs:
           grep -q 'configuredGlobalHashes' upstream/frontend/src/pages/Connect.tsx
           grep -q 'VKAuthMode' upstream/backend/store.go
           grep -q 'VKAuthMode' upstream/core/main.go
-          grep -q 'VKLogin' upstream/frontend/src/modals/Settings.tsx
+          grep -q 'VKLogin' upstream/frontend/src/components/VKAccountCard.tsx
+          grep -q 'VKAccountCard' upstream/frontend/src/pages/Connect.tsx
           grep -q 'connect-cta' upstream/frontend/src/pages/Connect.tsx
           grep -q 'st-vk' upstream/frontend/src/modals/Settings.css
+          grep -q 'Хеши приходят вместе с подпиской' upstream/frontend/src/modals/Settings.tsx
+          grep -q 'hangupVKCall' upstream/core/vk_cookie.go
 
       - name: Apply current OBhoD icon
         shell: bash

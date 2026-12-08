@@ -38,6 +38,16 @@ for rel in [
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, dst)
 
+# 1b. VK account card for the main Connect screen (same place as on Android).
+for rel in [
+    "frontend/src/components/VKAccountCard.tsx",
+    "frontend/src/components/VKAccountCard.css",
+]:
+    src = OVERLAY / rel
+    dst = ROOT / rel
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dst)
+
 # 2. Core config: account mode plus the cookie file path.
 replace_once(
     "core/main.go",
@@ -443,6 +453,12 @@ replace_once(
 
 replace_once(
     "frontend/src/pages/Connect.tsx",
+    "import AddServer from '../modals/Add-server';\n",
+    "import AddServer from '../modals/Add-server';\nimport VKAccountCard from '../components/VKAccountCard';\n",
+)
+
+replace_once(
+    "frontend/src/pages/Connect.tsx",
     """const TUNNEL_LABEL: Record<TunnelState, string> = {
   idle: 'Подключить',
   connecting: 'Подключение...',
@@ -518,6 +534,8 @@ replace_once(
             <IconPower size={20} stroke={2.2} />
             <span>{selected ? CTA_LABEL[tunnelState] : 'Добавьте сервер'}</span>
           </button>
+
+          <VKAccountCard />
         </div>
 """,
 )
