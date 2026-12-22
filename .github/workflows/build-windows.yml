@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: obhod-windows-${{ github.ref }}
@@ -76,10 +76,38 @@ jobs:
         run: |
           set -euo pipefail
           VERSION_NAME=$(grep VERSION_NAME version.properties | cut -d'=' -f2)
-          BUILD_NUMBER=$(grep BUILD_NUMBER version.properties | cut -d'=' -f2)
+          BASE_BUILD=$(grep BUILD_NUMBER version.properties | cut -d'=' -f2)
+          # Bump the build number on every run: 100 -> 101 -> 102 ...
+          BUILD_NUMBER=$((BASE_BUILD + 1))
+          sed -i "s/^BUILD_NUMBER=.*/BUILD_NUMBER=$BUILD_NUMBER/" version.properties
           echo "VERSION_NAME=$VERSION_NAME" >> $GITHUB_OUTPUT
           echo "BUILD_NUMBER=$BUILD_NUMBER" >> $GITHUB_OUTPUT
           echo "Building OBhoD Windows $VERSION_NAME-b$BUILD_NUMBER"
+
+      - name: Commit bumped build number
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add version.properties
+          git commit -m "chore: build number -> ${{ steps.version.outputs.BUILD_NUMBER }} [skip ci]"
+          git pull --rebase origin main
+          git push
+
+      - name: Stamp build number into the app
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Show the real build (1.0.0-bNNN) in Settings, not the upstream 1.6.0.
+          python3 - <<PY
+          import pathlib
+          p = pathlib.Path('upstream/backend/app.go')
+          s = p.read_text(encoding='utf-8')
+          s = s.replace('const Version = "1.6.0"', 'const Version = "${{ steps.version.outputs.VERSION_NAME }}-b${{ steps.version.outputs.BUILD_NUMBER }}"')
+          p.write_text(s, encoding='utf-8')
+          PY
+          grep -q 'const Version = "1.0.0-b' upstream/backend/app.go
 
       - name: Set up Go
         uses: actions/setup-go@v5
