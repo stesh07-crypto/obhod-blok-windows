@@ -740,6 +740,31 @@ if old_field not in wg_go:
     raise RuntimeError("activeExcludeRoutes field marker not found in backend/wg.go")
 wg_go = wg_go.replace(old_field, new_field, 1)
 
+# 15a. Exclude VK Front (178.237.16.0/20, "VK-FRONT") so the WorkSpace API
+# (u.myteam.vmailru.net / calls.myteam.mail.ru / myteam.mail.ru = 178.237.20.x)
+# bypasses the tunnel — with AllowedIPs 0.0.0.0/0 those requests otherwise
+# time out and STREAM 200 never joins.
+old_vk_cidrs = '''var vkExcludeCIDRs = []string{
+\t"87.240.128.0/18", "87.240.192.0/19", "90.156.0.0/16",
+\t"93.186.224.0/21", "95.142.192.0/21", "95.163.0.0/16",
+\t"95.213.0.0/18", "155.212.192.0/20", "185.16.28.0/22",
+\t"194.67.64.0/18", "195.82.146.0/23", "213.180.193.0/24",
+\t"77.88.0.0/18", "8.8.8.0/24", "1.1.1.0/24",
+}
+'''
+new_vk_cidrs = '''var vkExcludeCIDRs = []string{
+\t"87.240.128.0/18", "87.240.192.0/19", "90.156.0.0/16",
+\t"93.186.224.0/21", "95.142.192.0/21", "95.163.0.0/16",
+\t"95.213.0.0/18", "155.212.192.0/20", "185.16.28.0/22",
+\t"194.67.64.0/18", "195.82.146.0/23", "213.180.193.0/24",
+\t"77.88.0.0/18", "8.8.8.0/24", "1.1.1.0/24",
+\t"178.237.16.0/20", // VK-FRONT: WorkSpace API (u.myteam.vmailru.net, myteam.mail.ru)
+}
+'''
+if old_vk_cidrs not in wg_go:
+    raise RuntimeError("vkExcludeCIDRs marker not found in backend/wg.go")
+wg_go = wg_go.replace(old_vk_cidrs, new_vk_cidrs, 1)
+
 old_apply = '''\t// Exclude routes — VK IPs, DNS, etc go via physical gateway (bypass tunnel)
 \tvar excludes []string
 \tif gw != "" {

@@ -384,7 +384,17 @@ func vkLoginLoop(state *vkLoginState) {
 	procSetForegroundWindow.Call(hwnd)
 
 	chromium := edge.NewChromium()
-	chromium.DataPath = filepath.Join(filepath.Dir(state.cookiesPath), "vk-webview")
+	dataPath := filepath.Join(filepath.Dir(state.cookiesPath), "vk-webview")
+	// A half-written WebView2 profile from an interrupted run renders an empty
+	// white page forever. Clear it before every login attempt so the window
+	// always starts from a fresh profile.
+	os.RemoveAll(dataPath)
+	chromium.DataPath = dataPath
+	// The main Wails window needs --disable-gpu on this machine to render at
+	// all; a dedicated WebView2 profile has the same failure mode (blank white
+	// page) on Windows 10 with software rendering. Disable GPU compositing so
+	// the login page actually paints.
+	chromium.AdditionalBrowserArgs = append(chromium.AdditionalBrowserArgs, "--disable-gpu")
 
 	// go-webview2's default error handler calls os.Exit(1) on the first COM
 	// error, silently killing the whole process. Log the real error to a file
@@ -415,10 +425,17 @@ func vkLoginLoop(state *vkLoginState) {
 		source, _ := sender.GetSource()
 		ok, _ := vkNavIsSuccess(args)
 		appendDiag("navigation completed: success=%v url=%s", ok, source)
+		// Render-level probe: navigation may report success while the page
+		// stays blank (GPU compositing failure). Record what actually got
+		// painted into the DOM.
+		chromium.Eval(`(function(){try{var b=document.body;window.chrome.webview.postMessage("render:"+(b?("body children="+b.children.length+" len="+b.innerHTML.length):"no body")+" url="+location.href);}catch(e){window.chrome.webview.postMessage("render err: "+e);}})();`)
 	}
 	chromium.ProcessFailedCallback = func(sender *edge.ICoreWebView2, args *edge.ICoreWebView2ProcessFailedEventArgs) {
 		kind, _ := args.GetProcessFailedKind()
 		appendDiag("webview process failed: kind=%d", kind)
+	}
+	chromium.MessageCallback = func(message string, sender *edge.ICoreWebView2, args *edge.ICoreWebView2WebMessageReceivedEventArgs) {
+		appendDiag("page probe: %s", message)
 	}
 	state.mu.Lock()
 	state.chromium = chromium
