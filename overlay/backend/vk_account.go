@@ -1,22 +1,27 @@
 package backend
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
 	core "wg-turn-client"
 )
 
-// VKAccountStatus — состояние входа в аккаунт VK.
+// VKAccountStatus — состояние входа в аккаунт VK и гостевого WorkSpace.
 type VKAccountStatus struct {
-	LoggedIn bool   `json:"loggedIn"`
-	Mode     string `json:"mode"` // account/anonymous
+	LoggedIn       bool   `json:"loggedIn"`
+	Mode           string `json:"mode"`           // account/anonymous
+	WorkspaceReady bool   `json:"workspaceReady"` // гостевой звонок WorkSpace создан
 }
 
 // GetVKAccountStatus возвращает состояние веб-сессии VK.
 func (a *App) GetVKAccountStatus() VKAccountStatus {
 	settings := a.store.LoadSettings()
-	status := VKAccountStatus{Mode: settings.VKAuthMode}
+	status := VKAccountStatus{
+		Mode:           settings.VKAuthMode,
+		WorkspaceReady: strings.TrimSpace(settings.VKWorkspaceLink) != "",
+	}
 	if raw, err := a.store.LoadVKCookies(); err == nil && hasRemixsid(raw) {
 		status.LoggedIn = true
 	}
@@ -61,6 +66,22 @@ func (a *App) VKLogout() (VKAccountStatus, error) {
 		return a.GetVKAccountStatus(), fmt.Errorf("сохранить режим VK: %w", err)
 	}
 	a.onBridgeEvent("log", "INFO", "[VK] Выполнен выход из аккаунта VK")
+	return a.GetVKAccountStatus(), nil
+}
+
+// VKCreateWorkspaceCall создаёт новый гостевой звонок VK WorkSpace и сохраняет
+// ссылку. Аккаунт VK для этого не нужен.
+func (a *App) VKCreateWorkspaceCall() (VKAccountStatus, error) {
+	link, err := core.CreateWorkspaceCall(context.Background())
+	if err != nil {
+		return a.GetVKAccountStatus(), fmt.Errorf("создать гостевой звонок WorkSpace: %w", err)
+	}
+	settings := a.store.LoadSettings()
+	settings.VKWorkspaceLink = link
+	if err := a.store.SaveSettings(settings); err != nil {
+		return a.GetVKAccountStatus(), fmt.Errorf("сохранить ссылку WorkSpace: %w", err)
+	}
+	a.onBridgeEvent("log", "INFO", "[VK] Гостевой звонок WorkSpace создан")
 	return a.GetVKAccountStatus(), nil
 }
 

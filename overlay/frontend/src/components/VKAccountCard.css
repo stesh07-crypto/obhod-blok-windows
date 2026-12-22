@@ -46,6 +46,15 @@
   color: var(--text-3);
 }
 
+.vk-card-ws {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 5px;
+  font-size: 11px;
+  color: var(--text-4);
+}
+
 .vk-card-right {
   display: flex;
   flex-direction: column;
@@ -88,6 +97,17 @@
 .vk-card-btn:hover:not(:disabled) {
   background: #0069e0;
   transform: translateY(-1px);
+}
+
+.vk-card-btn--ghost {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-2);
+}
+
+.vk-card-btn--ghost:hover:not(:disabled) {
+  background: var(--bg-3);
+  border-color: var(--accent);
 }
 
 .vk-card-btn:disabled {

@@ -29,6 +29,7 @@ def replace_once(rel: str, old: str, new: str) -> None:
 # 1. Account-mode VK implementation and the native Windows login window.
 for rel in [
     "core/vk_cookie.go",
+    "core/creds_workspace.go",
     "backend/vk_account.go",
     "backend/vk_login_windows.go",
     "backend/vk_login_other.go",
@@ -61,8 +62,9 @@ replace_once(
 \tObfsMode      string // audio/video
 \tFingerprint   string // chrome/android/ios/safari/firefox
 \tTurnTCP       bool   // использовать TCP транспорт
-\tVKAuthMode    string // account/vkcalls/legacy
-\tVKCookiesFile string // путь к сохранённым кукам VK (account mode)
+\tVKAuthMode      string // account/vkcalls/legacy
+\tVKCookiesFile   string // путь к сохранённым кукам VK (account mode)
+\tVKWorkspaceLink string // гостевая ссылка VK WorkSpace (режим без аккаунта)
 }
 """,
 )
@@ -120,6 +122,14 @@ func getVKCookiesFile() string {
 \t}
 \treturn ""
 }
+
+// getVKWorkspaceLink возвращает гостевую ссылку VK WorkSpace (режим без аккаунта).
+func getVKWorkspaceLink() string {
+\tif ac := getActiveCore(); ac != nil {
+\t\treturn strings.TrimSpace(ac.cfg.VKWorkspaceLink)
+\t}
+\treturn ""
+}
 """,
 )
 
@@ -154,9 +164,16 @@ replace_once(
 
 \tmode := getVKAuthMode()
 
+\t// A VK WorkSpace call link is self-contained: join it as a guest, no
+\t// VK account needed.
+\tif code, ok := workspaceCodeFromLink(link); ok {
+\t\tlog.Printf("[STREAM %d] [VK Auth] WorkSpace link, guest mode", streamID)
+\t\treturn getVKCredsViaWorkspace(ctx, code, streamID)
+\t}
+
 \t// Account mode: reuse the cookies of a real VK web login. If the session is
-\t// missing or rejected, fall through to the anonymous VK Calls path so a
-\t// connection is never blocked by an expired login.
+\t// missing or rejected, fall through to the paths below so a connection is
+\t// never blocked by an expired login.
 \tif mode == "account" {
 \t\tif cookiesFile := getVKCookiesFile(); cookiesFile != "" {
 \t\t\tloadVKCookiesFileIfChanged(cookiesFile)
@@ -169,10 +186,24 @@ replace_once(
 \t\t\t\tlog.Printf("[STREAM %d] [VK Auth] VK account path returned non-retryable call error: %v", streamID, callErr)
 \t\t\t\treturn "", "", nil, callErr
 \t\t\t} else {
-\t\t\t\tlog.Printf("[STREAM %d] [VK Auth] VK account path failed (%v), falling back to anonymous mode", streamID, err)
+\t\t\t\tlog.Printf("[STREAM %d] [VK Auth] VK account path failed (%v), falling back to guest mode", streamID, err)
 \t\t\t}
 \t\t} else {
-\t\t\tlog.Printf("[STREAM %d] [VK Auth] Нет активной сессии VK, используется анонимный режим", streamID)
+\t\t\tlog.Printf("[STREAM %d] [VK Auth] Нет активной сессии VK, используется гостевой WorkSpace", streamID)
+\t\t}
+\t}
+
+\t// Guest mode without a VK account: the installation's own WorkSpace call.
+\tif mode != "legacy" {
+\t\tif wsLink := getVKWorkspaceLink(); wsLink != "" {
+\t\t\tif code, ok := workspaceCodeFromLink(wsLink); ok {
+\t\t\t\tif user, pass, addrs, err := getVKCredsViaWorkspace(ctx, code, streamID); err == nil {
+\t\t\t\t\tlog.Printf("[STREAM %d] [VK Auth] Success via VK WorkSpace guest", streamID)
+\t\t\t\t\treturn user, pass, addrs, nil
+\t\t\t\t} else {
+\t\t\t\t\tlog.Printf("[STREAM %d] [VK Auth] WorkSpace guest failed (%v), falling back", streamID, err)
+\t\t\t\t}
+\t\t\t}
 \t\t}
 \t}
 
@@ -213,9 +244,10 @@ replace_once(
 \tTurnTCP      bool   `json:"turnTcp"`      // использовать TCP транспорт
 }
 """,
-    """\tObfsAccepted bool   `json:"obfsAccepted"` // пользователь принял предупреждение об обфускации
-\tTurnTCP      bool   `json:"turnTcp"`      // использовать TCP транспорт
-\tVKAuthMode   string `json:"vkAuthMode"`   // account/anonymous
+    """\tObfsAccepted    bool   `json:"obfsAccepted"`             // пользователь принял предупреждение об обфускации
+\tTurnTCP         bool   `json:"turnTcp"`                  // использовать TCP транспорт
+\tVKAuthMode      string `json:"vkAuthMode"`               // account/anonymous
+\tVKWorkspaceLink string `json:"vkWorkspaceLink,omitempty"` // гостевая ссылка VK WorkSpace
 }
 """,
 )
@@ -390,6 +422,18 @@ replace_once(
 
 replace_once(
     "backend/bridge.go",
+    """\thashes := params.Hashes
+\tif len(hashes) == 0 {
+\t\tresetRunning()
+\t\treturn fmt.Errorf("нет хешей VK")
+\t}
+""",
+    """\thashes := params.Hashes
+""",
+)
+
+replace_once(
+    "backend/bridge.go",
     """\tcfg := core.Config{
 \t\tPeerAddr:    params.PeerAddr,
 \t\tPassword:    params.Password,
@@ -413,19 +457,39 @@ replace_once(
 \t\tvkMode = "anonymous"
 \t}
 \tvkCookiesPath := b.store.VKCookiesPath()
+\twsLink := strings.TrimSpace(settings.VKWorkspaceLink)
+\tif vkMode != "legacy" && wsLink == "" {
+\t\tif link, err := core.CreateWorkspaceCall(context.Background()); err != nil {
+\t\t\tlog.Printf("[BRIDGE] VK WorkSpace call: %v", err)
+\t\t} else {
+\t\t\twsLink = link
+\t\t\tsettings.VKWorkspaceLink = link
+\t\t\tif err := b.store.SaveSettings(settings); err != nil {
+\t\t\t\tlog.Printf("[BRIDGE] save VK WorkSpace link: %v", err)
+\t\t\t}
+\t\t}
+\t}
+\tif len(hashes) == 0 && wsLink != "" {
+\t\thashes = []string{wsLink}
+\t}
+\tif len(hashes) == 0 {
+\t\tresetRunning()
+\t\treturn fmt.Errorf("нет хешей VK и не удалось создать гостевой WorkSpace-звонок")
+\t}
 
 \tcfg := core.Config{
-\t\tPeerAddr:      params.PeerAddr,
-\t\tPassword:      params.Password,
-\t\tHashes:        hashes,
-\t\tDeviceID:      deviceID,
-\t\tWorkers:       workers,
-\t\tCaptchaMode:   params.CaptchaMode,
-\t\tObfsMode:      params.ObfsMode,
-\t\tFingerprint:   params.Fingerprint,
-\t\tTurnTCP:       params.TurnTCP,
-\t\tVKAuthMode:    vkMode,
-\t\tVKCookiesFile: vkCookiesPath,
+\t\tPeerAddr:        params.PeerAddr,
+\t\tPassword:        params.Password,
+\t\tHashes:          hashes,
+\t\tDeviceID:        deviceID,
+\t\tWorkers:         workers,
+\t\tCaptchaMode:     params.CaptchaMode,
+\t\tObfsMode:        params.ObfsMode,
+\t\tFingerprint:     params.Fingerprint,
+\t\tTurnTCP:         params.TurnTCP,
+\t\tVKAuthMode:      vkMode,
+\t\tVKCookiesFile:   vkCookiesPath,
+\t\tVKWorkspaceLink: wsLink,
 \t}
 
 \tc := core.New(cfg)
@@ -441,7 +505,19 @@ replace_once(
 replace_once(
     "frontend/src/lib/types.ts",
     "  turnTcp?: boolean;\n}",
-    "  turnTcp?: boolean;\n  vkAuthMode?: 'account' | 'anonymous';\n}",
+    "  turnTcp?: boolean;\n  vkAuthMode?: 'account' | 'anonymous';\n  vkWorkspaceLink?: string;\n}",
+)
+
+# 7b. Hashes are optional now: a guest WorkSpace call is created on demand.
+replace_once(
+    "frontend/src/pages/Connect.tsx",
+    """    if (hashes.length === 0) {
+      toastStore.show(appSettings.useGlobalHashes ? 'Добавьте глобальные VK-хэши в настройках' : 'Добавьте хеши в профиле сервера');
+      connectingRef.current = false;
+      return;
+    }
+""",
+    "",
 )
 
 # 8. Connect screen: explicit status badge and a labelled primary action.

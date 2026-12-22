@@ -34,6 +34,9 @@ const (
 	vkLoginWindowClass = "OBhoDVKLoginWindow"
 	vkLoginTimerID     = 1
 	vkLoginWindowTitle = "Вход в VK — OBhoD"
+	// vkLoginURL — страница входа. m.vk.ru/login отдаёт форму VK ID и не
+	// блокируется в свежих профилях WebView2 (в отличие от главной m.vk.ru).
+	vkLoginURL = "https://m.vk.ru/login"
 )
 
 const (
@@ -395,11 +398,34 @@ func vkLoginLoop(state *vkLoginState) {
 		}
 		log.Printf("[VK Login] webview error: %v", err)
 	})
+	// Diagnostic log: record every navigation result so a blank page can be
+	// told apart from a failed or missing WebView2 runtime.
+	diagPath := filepath.Join(filepath.Dir(state.cookiesPath), "vk_login_diag.log")
+	appendDiag := func(format string, args ...any) {
+		line := fmt.Sprintf(format, args...)
+		f, err := os.OpenFile(diagPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		fmt.Fprintln(f, time.Now().Format("2006-01-02 15:04:05"), line)
+	}
+	appendDiag("window created, embedding webview")
+	chromium.NavigationCompletedCallback = func(sender *edge.ICoreWebView2, args *edge.ICoreWebView2NavigationCompletedEventArgs) {
+		source, _ := sender.GetSource()
+		ok, _ := vkNavIsSuccess(args)
+		appendDiag("navigation completed: success=%v url=%s", ok, source)
+	}
+	chromium.ProcessFailedCallback = func(sender *edge.ICoreWebView2, args *edge.ICoreWebView2ProcessFailedEventArgs) {
+		kind, _ := args.GetProcessFailedKind()
+		appendDiag("webview process failed: kind=%d", kind)
+	}
 	state.mu.Lock()
 	state.chromium = chromium
 	state.mu.Unlock()
 
 	if !chromium.Embed(hwnd) {
+		appendDiag("Embed returned false")
 		state.finish("", fmt.Errorf("не удалось инициализировать WebView2 для входа в VK"))
 		procDestroyWindow.Call(hwnd)
 		return
@@ -408,7 +434,8 @@ func vkLoginLoop(state *vkLoginState) {
 	state.ready = true
 	state.mu.Unlock()
 
-	chromium.Navigate("https://m.vk.ru/")
+	appendDiag("navigating to %s", vkLoginURL)
+	chromium.Navigate(vkLoginURL)
 	procSetTimer.Call(hwnd, vkLoginTimerID, 1500, 0)
 
 	var msg msgStruct
@@ -606,6 +633,23 @@ func (s *vkLoginState) completeCookies(host string, errorCode, listPtr uintptr) 
 	if host == "https://vk.ru/" {
 		s.requestCookies("https://vk.com/")
 	}
+}
+
+// vkNavIsSuccess читает булев IsSuccess из аргументов NavigationCompleted.
+// У go-webview2 нет готовой обёртки, а vtbl-структура _IUnknownVtbl не
+// экспортируется, поэтому индексируем vtbl как массив указателей на COM-функции:
+// QueryInterface, AddRef, Release, GetIsSuccess, GetWebErrorStatus, GetNavigationId.
+func vkNavIsSuccess(args *edge.ICoreWebView2NavigationCompletedEventArgs) (bool, error) {
+	if args == nil {
+		return false, errors.New("nil args")
+	}
+	vtbl := *(**[6]uintptr)(unsafe.Pointer(args))
+	var success int32
+	hr, _, _ := edge.ComProc(vtbl[3]).Call(uintptr(unsafe.Pointer(args)), uintptr(unsafe.Pointer(&success)))
+	if windows.Handle(hr) != windows.S_OK {
+		return false, syscall.Errno(hr)
+	}
+	return success != 0, nil
 }
 
 func cookieHeader(cookies map[string]string) string {

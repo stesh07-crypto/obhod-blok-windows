@@ -53,6 +53,9 @@ jobs:
           grep -q 'st-vk' upstream/frontend/src/modals/Settings.css
           grep -q 'Хеши приходят вместе с подпиской' upstream/frontend/src/modals/Settings.tsx
           grep -q 'hangupVKCall' upstream/core/vk_cookie.go
+          grep -q 'vchat.joinConversationByLink' upstream/core/creds_workspace.go
+          grep -q 'VKWorkspaceLink' upstream/backend/types.go
+          grep -q 'VKCreateWorkspaceCall' upstream/backend/vk_account.go
 
       - name: Apply current OBhoD icon
         shell: bash
@@ -66,6 +69,17 @@ jobs:
           img = Image.open('upstream/assets/icons/icon.png').convert('RGBA')
           img.save('upstream/build/windows/icon.ico', sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])
           PY
+
+      - name: Read version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION_NAME=$(grep VERSION_NAME version.properties | cut -d'=' -f2)
+          BUILD_NUMBER=$(grep BUILD_NUMBER version.properties | cut -d'=' -f2)
+          echo "VERSION_NAME=$VERSION_NAME" >> $GITHUB_OUTPUT
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> $GITHUB_OUTPUT
+          echo "Building OBhoD Windows $VERSION_NAME-b$BUILD_NUMBER"
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -86,13 +100,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          wails build -platform windows/amd64 -o OBhoD-Windows-x64.exe
+          wails build -platform windows/amd64 -o OBhoD-Windows-x64-${{ steps.version.outputs.BUILD_NUMBER }}.exe
 
       - name: Upload OBhoD Windows EXE
         uses: actions/upload-artifact@v4
         with:
-          name: OBhoD-Windows-x64
-          path: upstream/build/bin/OBhoD-Windows-x64.exe
+          name: OBhoD-Windows-x64-${{ steps.version.outputs.VERSION_NAME }}-b${{ steps.version.outputs.BUILD_NUMBER }}
+          path: upstream/build/bin/OBhoD-Windows-x64-${{ steps.version.outputs.BUILD_NUMBER }}.exe
           if-no-files-found: error
 
       - name: Package patched source

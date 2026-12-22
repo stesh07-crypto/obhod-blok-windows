@@ -1,16 +1,17 @@
 import { useEffect, useState } from 'react';
 import { IconBrandVk } from '@tabler/icons-react';
-import { GetVKAccountStatus, VKLogin, VKLogout } from '../../wailsjs/go/backend/App';
+import { GetVKAccountStatus, VKCreateWorkspaceCall, VKLogin, VKLogout } from '../../wailsjs/go/backend/App';
 import { toastStore } from '../lib/stores/toastStore';
 import './VKAccountCard.css';
 
 interface VKStatus {
   loggedIn: boolean;
   mode: string;
+  workspaceReady?: boolean;
 }
 
 export default function VKAccountCard() {
-  const [status, setStatus] = useState<VKStatus>({ loggedIn: false, mode: 'account' });
+  const [status, setStatus] = useState<VKStatus>({ loggedIn: false, mode: 'account', workspaceReady: false });
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -46,6 +47,20 @@ export default function VKAccountCard() {
     }
   };
 
+  const refreshWorkspace = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const next = await VKCreateWorkspaceCall();
+      setStatus(next);
+      toastStore.show('Гостевой звонок WorkSpace создан', 3000);
+    } catch (e) {
+      toastStore.show(e instanceof Error ? e.message : String(e), 5000);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className={`vk-card${status.loggedIn ? ' vk-card--on' : ''}`}>
       <span className="vk-card-icon"><IconBrandVk size={20} /></span>
@@ -54,8 +69,16 @@ export default function VKAccountCard() {
         <div className="vk-card-sub">
           {status.loggedIn
             ? 'Подключён — обход идёт через ваш аккаунт'
-            : 'Войдите, чтобы обход работал через аккаунт VK'}
+            : 'Необязателен — обход работает и без входа'}
         </div>
+        {!status.loggedIn && (
+          <div className="vk-card-ws">
+            <span>{status.workspaceReady ? 'Гостевой звонок готов' : 'Гостевой звонок создастся при подключении'}</span>
+            <button type="button" className="vk-card-link" onClick={refreshWorkspace} disabled={busy}>
+              {busy ? 'Создаём…' : status.workspaceReady ? 'обновить' : 'создать'}
+            </button>
+          </div>
+        )}
       </div>
       {status.loggedIn ? (
         <div className="vk-card-right">
@@ -65,7 +88,7 @@ export default function VKAccountCard() {
           </button>
         </div>
       ) : (
-        <button type="button" className="vk-card-btn" onClick={login} disabled={busy}>
+        <button type="button" className="vk-card-btn vk-card-btn--ghost" onClick={login} disabled={busy}>
           {busy ? 'Подождите…' : 'Войти'}
         </button>
       )}
