@@ -69,10 +69,10 @@ export default function VKAccountCard() {
       setStatus(next);
       toastStore.show(
         mode === 'account'
-          ? 'Режим: аккаунт VK'
+          ? 'Обход через аккаунт VK'
           : next.workspaceReady
-            ? 'Гостевой режим — звонок создан'
-            : 'Гостевой режим — звонок создастся при подключении',
+            ? 'Анонимный обход — звонок создан'
+            : 'Анонимный обход — звонок создастся при подключении',
         3000,
       );
     } catch (e) {
@@ -87,12 +87,8 @@ export default function VKAccountCard() {
       <div className="vk-card-head">
         <span className="vk-card-icon"><IconBrandVk size={18} /></span>
         <div className="vk-card-head-info">
-          <div className="vk-card-title">Режим обхода</div>
-          <div className="vk-card-sub">
-            {accountActive
-              ? 'Аккаунт VK — обход через ваш аккаунт'
-              : 'Гостевой режим — обход по ссылкам WorkSpace, аккаунт не нужен'}
-          </div>
+          <div className="vk-card-title">Метод обхода</div>
+          <div className="vk-card-sub">Через виртуальный звонок VK</div>
         </div>
         {accountActive && (
           <button type="button" className="vk-card-link" onClick={logout} disabled={busy}>
@@ -108,7 +104,7 @@ export default function VKAccountCard() {
           onClick={() => selectMode('account')}
           disabled={busy}
         >
-          <span className="vk-mode-title">Войти в аккаунт VK</span>
+          <span className="vk-mode-title">Обход через аккаунт VK</span>
           <span className="vk-mode-sub">
             {accountActive ? 'Аккаунт подключён' : status.loggedIn ? 'Переключиться на аккаунт' : 'Откроется окно входа VK'}
           </span>
@@ -121,11 +117,11 @@ export default function VKAccountCard() {
           onClick={() => selectMode('anonymous')}
           disabled={busy}
         >
-          <span className="vk-mode-title">Гостевой режим (без аккаунта)</span>
+          <span className="vk-mode-title">Обход без аккаунта VK (анонимный)</span>
           <span className="vk-mode-sub">
             {status.workspaceReady
-              ? 'Гостевой звонок готов'
-              : 'Создаст звонок WorkSpace при подключении'}
+              ? 'Звонок готов'
+              : 'Создаст звонок при подключении'}
           </span>
           {guestActive && <IconCheck size={16} className="vk-mode-check" />}
         </button>
