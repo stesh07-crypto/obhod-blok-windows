@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { IconBrandVk, IconCheck } from '@tabler/icons-react';
-import { GetVKAccountStatus, SetVKAuthMode, VKCreateWorkspaceCall, VKLogin, VKLogout } from '../../wailsjs/go/backend/App';
+import { GetVKAccountStatus, SetVKAuthMode, VKLogin, VKLogout } from '../../wailsjs/go/backend/App';
 import { toastStore } from '../lib/stores/toastStore';
 import './VKAccountCard.css';
 
@@ -55,20 +55,6 @@ export default function VKAccountCard() {
     }
   };
 
-  const refreshWorkspace = async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const next = await VKCreateWorkspaceCall();
-      setStatus(next);
-      toastStore.show('Гостевой звонок WorkSpace создан', 3000);
-    } catch (e) {
-      toastStore.show(e instanceof Error ? e.message : String(e), 5000);
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const selectMode = async (mode: 'account' | 'anonymous') => {
     if (busy) return;
     const active = mode === 'account' ? accountActive : guestActive;
@@ -81,7 +67,14 @@ export default function VKAccountCard() {
     try {
       const next = await SetVKAuthMode(mode);
       setStatus(next);
-      toastStore.show(mode === 'account' ? 'Режим: аккаунт VK' : 'Гостевой режим (без аккаунта)', 3000);
+      toastStore.show(
+        mode === 'account'
+          ? 'Режим: аккаунт VK'
+          : next.workspaceReady
+            ? 'Гостевой режим — звонок создан'
+            : 'Гостевой режим — звонок создастся при подключении',
+        3000,
+      );
     } catch (e) {
       toastStore.show(e instanceof Error ? e.message : String(e), 5000);
     } finally {
@@ -138,14 +131,6 @@ export default function VKAccountCard() {
         </button>
       </div>
 
-      {guestActive && (
-        <div className="vk-card-ws">
-          <span>{status.workspaceReady ? 'Гостевой звонок WorkSpace готов' : 'Гостевой звонок создастся при подключении'}</span>
-          <button type="button" className="vk-card-link" onClick={refreshWorkspace} disabled={busy}>
-            {busy ? 'Создаём…' : status.workspaceReady ? 'обновить' : 'создать'}
-          </button>
-        </div>
-      )}
     </div>
   );
 }

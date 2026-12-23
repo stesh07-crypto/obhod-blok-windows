@@ -100,6 +100,16 @@ func (a *App) SetVKAuthMode(mode string) (VKAccountStatus, error) {
 	}
 	settings := a.store.LoadSettings()
 	settings.VKAuthMode = mode
+	// При переключении в гостевой режим сразу создаём звонок WorkSpace,
+	// чтобы пользователю не нужно было ничего нажимать вручную.
+	if mode == "anonymous" && strings.TrimSpace(settings.VKWorkspaceLink) == "" {
+		if link, err := core.CreateWorkspaceCall(context.Background()); err == nil {
+			settings.VKWorkspaceLink = link
+			a.onBridgeEvent("log", "INFO", "[VK] Гостевой звонок WorkSpace создан")
+		} else {
+			a.onBridgeEvent("log", "INFO", "[VK] Гостевой звонок создастся при подключении: "+err.Error())
+		}
+	}
 	if err := a.store.SaveSettings(settings); err != nil {
 		return a.GetVKAccountStatus(), fmt.Errorf("сохранить режим VK: %w", err)
 	}
