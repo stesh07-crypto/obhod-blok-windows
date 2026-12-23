@@ -22,7 +22,13 @@ def write(rel: str, text: str) -> None:
 def replace_once(rel: str, old: str, new: str) -> None:
     s = read(rel)
     if old not in s:
-        raise RuntimeError(f"marker not found in {rel}: {old[:100]!r}")
+        # The target files are CRLF on Windows while markers use LF. Retry with CRLF markers.
+        old_crlf = old.replace("\r\n", "\n").replace("\n", "\r\n")
+        new_crlf = new.replace("\r\n", "\n").replace("\n", "\r\n")
+        if old_crlf in s:
+            old, new = old_crlf, new_crlf
+        else:
+            raise RuntimeError(f"marker not found in {rel}: {old[:100]!r}")
     write(rel, s.replace(old, new, 1))
 
 

@@ -34,9 +34,11 @@ const (
 	vkLoginWindowClass = "OBhoDVKLoginWindow"
 	vkLoginTimerID     = 1
 	vkLoginWindowTitle = "Вход в VK — OBhoD"
-	// vkLoginURL — страница входа. m.vk.ru/login отдаёт форму VK ID и не
-	// блокируется в свежих профилях WebView2 (в отличие от главной m.vk.ru).
-	vkLoginURL = "https://m.vk.ru/login"
+	// vkLoginURL — страница входа. id.vk.ru/auth отдаёт серверную форму VK ID
+	// (Next.js, форма входа по номеру/почте), в отличие от m.vk.ru/login,
+	// который рендерится только на клиенте и в свежих профилях WebView2 даёт
+	// пустую белую страницу.
+	vkLoginURL = "https://id.vk.ru/auth"
 )
 
 const (
@@ -432,10 +434,12 @@ func vkLoginLoop(state *vkLoginState) {
 		appendDiag("navigation completed: success=%v url=%s", ok, source)
 		// Render-level probe: navigation may report success while the page
 		// stays blank (GPU compositing failure). Record what actually got
-		// painted into the DOM. Retry twice with delay.
+		// painted into the DOM. Note: the index is passed in Go so the JS
+		// itself stays self-contained (no undefined variables in the page).
 		for i := 0; i < 3; i++ {
 			time.Sleep(time.Duration(i*300) * time.Millisecond)
-			chromium.Eval(`(function(){try{var b=document.body;var h=document.head||{};var s=document.querySelectorAll('script').length;var r=(window.chrome&&window.chrome.webview&&window.chrome.webview.postMessage);window.chrome.webview.postMessage("probe"+i+": body="+(b?("kids="+b.children.length+" len="+b.innerHTML.length):"none")+" head="+(h.children?h.children.length:"?")+" scripts="+s+" ua="+navigator.userAgent.slice(0,40));}catch(e){window.chrome.webview.postMessage("probe"+i+" err: "+e);}})();`)
+			script := fmt.Sprintf(`(function(){try{var b=document.body;var h=document.head||{};var s=document.querySelectorAll('script').length;var pm=(window.chrome&&window.chrome.webview&&window.chrome.webview.postMessage);var r="probe%d: body="+(b?("kids="+b.children.length+" len="+b.innerHTML.length):"none")+" head="+(h.children?h.children.length:"?")+" scripts="+s+" pm="+(pm?1:0)+" ua="+navigator.userAgent.slice(0,40);if(pm){window.chrome.webview.postMessage(r);}else{document.title=r;}}catch(e){var r2="probe%d err: "+e;if(window.chrome&&window.chrome.webview&&window.chrome.webview.postMessage){window.chrome.webview.postMessage(r2);}else{document.title=r2;}}})();`, i, i)
+			chromium.Eval(script)
 		}
 	}
 	chromium.ProcessFailedCallback = func(sender *edge.ICoreWebView2, args *edge.ICoreWebView2ProcessFailedEventArgs) {
