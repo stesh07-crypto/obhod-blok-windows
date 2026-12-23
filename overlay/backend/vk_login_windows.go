@@ -394,7 +394,12 @@ func vkLoginLoop(state *vkLoginState) {
 	// all; a dedicated WebView2 profile has the same failure mode (blank white
 	// page) on Windows 10 with software rendering. Disable GPU compositing so
 	// the login page actually paints.
-	chromium.AdditionalBrowserArgs = append(chromium.AdditionalBrowserArgs, "--disable-gpu")
+	chromium.AdditionalBrowserArgs = append(chromium.AdditionalBrowserArgs,
+		"--disable-gpu",
+		"--disable-gpu-compositing",
+		"--use-angle=swiftshader",
+		"--disable-software-rasterizer",
+	)
 
 	// go-webview2's default error handler calls os.Exit(1) on the first COM
 	// error, silently killing the whole process. Log the real error to a file
@@ -427,8 +432,11 @@ func vkLoginLoop(state *vkLoginState) {
 		appendDiag("navigation completed: success=%v url=%s", ok, source)
 		// Render-level probe: navigation may report success while the page
 		// stays blank (GPU compositing failure). Record what actually got
-		// painted into the DOM.
-		chromium.Eval(`(function(){try{var b=document.body;window.chrome.webview.postMessage("render:"+(b?("body children="+b.children.length+" len="+b.innerHTML.length):"no body")+" url="+location.href);}catch(e){window.chrome.webview.postMessage("render err: "+e);}})();`)
+		// painted into the DOM. Retry twice with delay.
+		for i := 0; i < 3; i++ {
+			time.Sleep(time.Duration(i*300) * time.Millisecond)
+			chromium.Eval(`(function(){try{var b=document.body;var h=document.head||{};var s=document.querySelectorAll('script').length;var r=(window.chrome&&window.chrome.webview&&window.chrome.webview.postMessage);window.chrome.webview.postMessage("probe"+i+": body="+(b?("kids="+b.children.length+" len="+b.innerHTML.length):"none")+" head="+(h.children?h.children.length:"?")+" scripts="+s+" ua="+navigator.userAgent.slice(0,40));}catch(e){window.chrome.webview.postMessage("probe"+i+" err: "+e);}})();`)
+		}
 	}
 	chromium.ProcessFailedCallback = func(sender *edge.ICoreWebView2, args *edge.ICoreWebView2ProcessFailedEventArgs) {
 		kind, _ := args.GetProcessFailedKind()
@@ -446,6 +454,18 @@ func vkLoginLoop(state *vkLoginState) {
 		state.finish("", fmt.Errorf("не удалось инициализировать WebView2 для входа в VK"))
 		procDestroyWindow.Call(hwnd)
 		return
+	}
+	// Set a desktop-like User-Agent. The default WebView2 UA contains "Edg"
+	// which VK may treat as a browser extension / bot and return an empty page.
+	if settings, err := chromium.GetSettings(); err == nil && settings != nil {
+		ua := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+		if err := settings.PutUserAgent(ua); err != nil {
+			appendDiag("SetUserAgent failed: %v", err)
+		} else {
+			appendDiag("UserAgent set to Chrome 131")
+		}
+	} else {
+		appendDiag("GetSettings failed: %v", err)
 	}
 	state.mu.Lock()
 	state.ready = true
