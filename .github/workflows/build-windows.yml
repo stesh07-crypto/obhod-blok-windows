@@ -47,7 +47,7 @@ jobs:
           grep -q 'configuredGlobalHashes' upstream/frontend/src/pages/Connect.tsx
           grep -q 'VKAuthMode' upstream/backend/store.go
           grep -q 'VKAuthMode' upstream/core/main.go
-          grep -q 'VKLogin' upstream/frontend/src/components/VKAccountCard.tsx
+          grep -q 'SetVKAuthMode' upstream/frontend/src/components/VKAccountCard.tsx
           grep -q 'VKAccountCard' upstream/frontend/src/pages/Connect.tsx
           grep -q 'connect-cta' upstream/frontend/src/pages/Connect.tsx
           grep -q 'st-vk' upstream/frontend/src/modals/Settings.css

@@ -394,13 +394,11 @@ func vkLoginLoop(state *vkLoginState) {
 	chromium.DataPath = dataPath
 	// The main Wails window needs --disable-gpu on this machine to render at
 	// all; a dedicated WebView2 profile has the same failure mode (blank white
-	// page) on Windows 10 with software rendering. Disable GPU compositing so
-	// the login page actually paints.
+	// page) on Windows 10 with software rendering. Only --disable-gpu is safe:
+	// --use-angle=swiftshader combined with --disable-software-rasterizer leaves
+	// the compositor with no usable backend, so the page never paints.
 	chromium.AdditionalBrowserArgs = append(chromium.AdditionalBrowserArgs,
 		"--disable-gpu",
-		"--disable-gpu-compositing",
-		"--use-angle=swiftshader",
-		"--disable-software-rasterizer",
 	)
 
 	// go-webview2's default error handler calls os.Exit(1) on the first COM

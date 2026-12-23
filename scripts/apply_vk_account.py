@@ -141,6 +141,48 @@ func getVKWorkspaceLink() string {
 
 # 3. TURN credentials: try the real VK account first, then fall back to the
 # anonymous VK Calls path. A missing/expired login never blocks connection.
+# 2b. The TURN credential cache lives at package level and survives Connect/
+# Disconnect. Stale creds (~10 min lifetime) made reconnects fail in anonymous
+# mode, so reset the caches on every core creation.
+replace_once(
+    "core/vk_auth.go",
+    """var credentialsStore = struct {
+\tmu     sync.RWMutex
+\tcaches map[int]*StreamCredentialsCache
+}{
+\tcaches: make(map[int]*StreamCredentialsCache),
+}
+""",
+    """var credentialsStore = struct {
+\tmu     sync.RWMutex
+\tcaches map[int]*StreamCredentialsCache
+}{
+\tcaches: make(map[int]*StreamCredentialsCache),
+}
+
+// ResetVkCredsCache clears all cached TURN credentials. Called on every connect
+// so a stale in-memory cache can never be reused after disconnect.
+func ResetVkCredsCache() {
+\tcredentialsStore.mu.Lock()
+\tcredentialsStore.caches = make(map[int]*StreamCredentialsCache)
+\tcredentialsStore.mu.Unlock()
+}
+""",
+)
+
+replace_once(
+    "core/main.go",
+    """\tc.captchaMode.Store(normalizeCaptchaMode(cfg.CaptchaMode))
+\tc.vkAuthMode.Store(normalizeVKAuthMode(cfg.VKAuthMode))
+\treturn c
+""",
+    """\tc.captchaMode.Store(normalizeCaptchaMode(cfg.CaptchaMode))
+\tc.vkAuthMode.Store(normalizeVKAuthMode(cfg.VKAuthMode))
+\tResetVkCredsCache()
+\treturn c
+""",
+)
+
 replace_once(
     "core/vk_auth.go",
     """func fetchVkCreds(ctx context.Context, link string, streamID int) (string, string, []string, error) {
